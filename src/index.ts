@@ -11,6 +11,19 @@ type Note = {
   created_at: string
 }
 
+type Message = {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+type Chat = {
+  id: number
+  title: string
+  messages: string
+  created_at: string
+  updated_at: string
+}
+
 mkdirSync('data', { recursive: true })
 
 const app = new Hono()
@@ -27,6 +40,16 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     body TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )
+`)
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS chats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL DEFAULT 'New chat',
+    messages TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )
 `)
 
@@ -95,29 +118,164 @@ app.get("/api/ollama-status", async (c) => {
 })
 
 
-app.post("/api/chat", async (c) => {
-  const body = (await c.req.json()) as {
-    messages?: Array<{ role?: string; content?: string }>
-  }
-  const response = await fetch(`${OLLAMA_URL}/api/chat`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: OLLAMA_MODEL, messages: body.messages, stream: false }),
-  })
-  
-   if (!response.ok) {
-    return c.json({ error: `Ollama returned ${response.status}` }, 502)
-  }
-  const payload = (await response.json()) as { message?: { content?: string }; error?: string }
-  if (payload.error) {
-    return c.json({ error: payload.error }, 502)
-  }
-  const reply = payload.message?.content?.trim()
-  if (!reply) {
-    return c.json({ error: 'Empty reply from Ollama' }, 502)
-  }
-  return c.json({ reply, source: 'ollama', model: OLLAMA_MODEL })
+// List all saved chats
+app.get('/api/chats', (c) => {
+  const chats = db.query(`
+    SELECT id, title, updated_at
+    FROM chats
+    ORDER BY updated_at DESC, id DESC
+  `).all()
+
+  return c.json({ chats })
 })
+
+// Create a new chat
+app.post('/api/chats', (c) => {
+  const result = db.query(
+    'INSERT INTO chats DEFAULT VALUES'
+  ).run()
+
+  return c.json({
+    id: Number(result.lastInsertRowid)
+  }, 201)
+})
+
+// Load a chat by ID
+app.get('/api/chats/:id', (c) => {
+  const id = Number(c.req.param('id'))
+
+  if (!Number.isInteger(id) || id <= 0) {
+    return c.json({ error: 'Invalid chat ID' }, 400)
+  }
+
+  const chat = db.query(
+    'SELECT * FROM chats WHERE id = ?'
+  ).get(id) as Chat | null
+
+  if (!chat) {
+    return c.json({ error: 'Chat not found' }, 404)
+  }
+
+  return c.json({
+    ...chat,
+    messages: JSON.parse(chat.messages)
+  })
+})
+
+
+
+// Send a message and save the conversation
+app.post('/api/chat', async (c) => {
+  const body = await c.req.json<{
+    chatId?: number
+    message?: string
+  }>().catch(() => null)
+
+  const chatId = body?.chatId
+  const message = body?.message
+
+  if (
+    typeof chatId !== 'number' ||
+    !Number.isInteger(chatId) ||
+    chatId <= 0
+  ) {
+    return c.json({ error: 'Invalid chat ID' }, 400)
+  }
+
+  if (typeof message !== 'string' || !message.trim()) {
+    return c.json({ error: 'Message is required' }, 400)
+  }
+
+  // Load the selected conversation
+  const chat = db.query(
+    'SELECT * FROM chats WHERE id = ?'
+  ).get(chatId) as Chat | null
+
+  if (!chat) {
+    return c.json({ error: 'Chat not found' }, 404)
+  }
+
+  // Load previous messages from SQLite
+  const messages: Message[] = JSON.parse(chat.messages)
+
+  // Add the new user message
+  messages.push({
+    role: 'user',
+    content: message.trim()
+  })
+
+  try {
+    // Send the full conversation to Ollama
+    const response = await fetch(`${OLLAMA_URL}/api/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: OLLAMA_MODEL,
+        messages,
+        stream: false
+      })
+    })
+
+    if (!response.ok) {
+      return c.json({
+        error: `Ollama returned ${response.status}`
+      }, 502)
+    }
+
+    const payload = await response.json() as {
+      message?: { content?: string }
+      error?: string
+    }
+
+    if (payload.error) {
+      return c.json({ error: payload.error }, 502)
+    }
+
+    const reply = payload.message?.content?.trim()
+
+    if (!reply) {
+      return c.json({
+        error: 'Empty reply from Ollama'
+      }, 502)
+    }
+
+    // Add Ollama's reply
+    messages.push({
+      role: 'assistant',
+      content: reply
+    })
+
+    // Use the first message as the chat title
+    const title = chat.title === 'New chat'
+      ? message.trim().slice(0, 50)
+      : chat.title
+
+    // Save the updated conversation
+    db.query(`
+      UPDATE chats
+      SET title = ?,
+          messages = ?,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(title, JSON.stringify(messages), chatId)
+
+    return c.json({
+      chatId,
+      reply,
+      messages,
+      source: 'ollama',
+      model: OLLAMA_MODEL
+    })
+
+  } catch {
+    return c.json({
+      error: 'Unable to complete chat request'
+    }, 503)
+  }
+})
+
 
 
 

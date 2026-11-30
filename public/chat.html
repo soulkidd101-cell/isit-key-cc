@@ -1,66 +1,341 @@
+
 <!DOCTYPE html>
 <html lang="en">
-    <head>
-        <title>Chat</title>
-    </head>
-<body>
-    <main id="chat-box">
-         <h1>Ask Ollama a question</h1>
 
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ollama Chat</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body class="chat-page">
+
+    <main class="chat-layout">
+
+        <!-- Saved conversations -->
+        <aside class="chat-sidebar">
+
+            <h2>Ollama Chat</h2>
+
+            <button id="new-chat" type="button">
+                + New Chat
+            </button>
+
+            <h3>Saved Conversations</h3>
+
+            <div id="chat-list"></div>
+
+        </aside>
+
+        <!-- Main chat interface -->
+        <section class="chat-panel">
+
+            <header class="chat-header">
+                <h1 id="chat-title">Ollama Chat</h1>
+                <span>Model: gemma3:270m</span>
+            </header>
+
+            <!-- Conversation messages -->
+            <div id="messages" class="chat-messages" aria-live="polite">
+                <p>Select a conversation or start a new chat.</p>
+            </div>
+
+            <!-- Waiting animation -->
+            <div id="waiting" class="chat-waiting" role="status" hidden>
+                <span>Ollama is thinking</span>
+
+                <div class="waiting-dots">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </div>
+            </div>
+
+            <p id="chat-status" role="alert"></p>
+
+            <!-- Message form -->
             <form id="chat-form">
-                <label for="user-input">Message</label>
-                <textarea id="user-input" name="user-input"></textarea>
-                <button type="submit">Send</button>
+
+                <textarea
+                    id="user-input"
+                    placeholder="Enter your message..."
+                    aria-label="Message"
+                    required
+                    disabled
+                ></textarea>
+
+                <button id="send-button" type="submit" disabled>
+                    Send
+                </button>
+
             </form>
-        </main>
+
+        </section>
+
+    </main>
 
     <script>
         const API_BASE = 'http://localhost:3010';
-        const chatBox = document.getElementById("chat-box");
+
+        const chatList = document.getElementById('chat-list');
+        const chatTitle = document.getElementById('chat-title');
+        const chatBox = document.getElementById('messages');
         const chatForm = document.getElementById('chat-form');
         const chatInput = document.getElementById('user-input');
-        const history = [];
+        const sendButton = document.getElementById('send-button');
+        const newChatButton = document.getElementById('new-chat');
+        const waiting = document.getElementById('waiting');
+        const statusMessage = document.getElementById('chat-status');
 
-        function appendMessage(role, text) {
-            const p = document.createElement('p');
-            p.textContent = `${role}: ${text}`;
-            chatBox.appendChild(p);
+        let activeChatId = null;
+        let isWaiting = false;
+
+        // Send an API request
+        async function apiRequest(path, options) {
+            const response = await fetch(
+                `${API_BASE}${path}`,
+                options
+            );
+
+            const data = await response.json();
+
+            if (!response.ok || data.error) {
+                throw new Error(
+                    data.error || `Server returned ${response.status}`
+                );
+            }
+
+            return data;
         }
 
+        // Display a message bubble
+        function appendMessage(role, content) {
+            const bubble = document.createElement('div');
+            const label = document.createElement('strong');
+            const text = document.createElement('p');
+
+            bubble.className = `chat-message ${role}`;
+
+            label.textContent = role === 'user'
+                ? 'You'
+                : 'Ollama';
+
+            text.textContent = content;
+
+            bubble.appendChild(label);
+            bubble.appendChild(text);
+
+            chatBox.appendChild(bubble);
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            return bubble;
+        }
+
+        // Display messages loaded from SQLite
+        function displayMessages(messages) {
+            chatBox.replaceChildren();
+
+            messages.forEach(message => {
+                appendMessage(
+                    message.role,
+                    message.content
+                );
+            });
+        }
+
+        // Lock or unlock the interface
+        function setWaiting(value, showAnimation = false) {
+            isWaiting = value;
+
+            chatInput.disabled = value || activeChatId === null;
+            sendButton.disabled = value || activeChatId === null;
+            newChatButton.disabled = value;
+
+            waiting.hidden = !showAnimation;
+
+            chatList.querySelectorAll('button').forEach(button => {
+                button.disabled = value;
+            });
+        }
+
+        // Highlight the selected conversation
+        function highlightChat() {
+            chatList.querySelectorAll('button').forEach(button => {
+                button.classList.toggle(
+                    'active',
+                    Number(button.dataset.id) === activeChatId
+                );
+            });
+        }
+
+        // Retrieve saved chats
+        async function loadChats() {
+            const data = await apiRequest('/api/chats');
+
+            chatList.replaceChildren();
+
+            data.chats.forEach(chat => {
+                const button = document.createElement('button');
+
+                button.type = 'button';
+                button.className = 'chat-list-item';
+                button.dataset.id = chat.id;
+                button.textContent = chat.title;
+                button.disabled = isWaiting;
+
+                button.addEventListener('click', () => {
+                    selectChat(chat.id);
+                });
+
+                chatList.appendChild(button);
+            });
+
+            highlightChat();
+
+            return data.chats;
+        }
+
+        // Load a conversation by ID
+        async function openChat(id) {
+            const chat = await apiRequest(`/api/chats/${id}`);
+
+            activeChatId = chat.id;
+            chatTitle.textContent = chat.title;
+
+            displayMessages(chat.messages);
+            highlightChat();
+        }
+
+        // Select an existing conversation
+        async function selectChat(id) {
+            if (isWaiting) return;
+
+            setWaiting(true);
+            statusMessage.textContent = '';
+
+            try {
+                await openChat(id);
+
+            } catch (error) {
+                statusMessage.textContent = error.message;
+
+            } finally {
+                setWaiting(false);
+            }
+        }
+
+        // Create a new conversation
+        newChatButton.addEventListener('click', async () => {
+            if (isWaiting) return;
+
+            setWaiting(true);
+            statusMessage.textContent = '';
+
+            try {
+                const data = await apiRequest('/api/chats', {
+                    method: 'POST'
+                });
+
+                await openChat(data.id);
+                await loadChats();
+
+                chatInput.value = '';
+
+            } catch (error) {
+                statusMessage.textContent = error.message;
+
+            } finally {
+                setWaiting(false);
+                chatInput.focus();
+            }
+        });
+
+        // Send a message to the active conversation
         chatForm.addEventListener('submit', async (event) => {
-            event.preventDefault()
+            event.preventDefault();
+
             const text = chatInput.value.trim();
 
-            if (!text) return;
+            if (!text || isWaiting || activeChatId === null) {
+                return;
+            }
 
-            appendMessage('You', text);
+            statusMessage.textContent = '';
+
+            const pendingMessage = appendMessage('user', text);
+
             chatInput.value = '';
 
-                // Fetch
-                try {
-                    const response = await fetch(`${API_BASE}/api/chat`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(
-                            {messages: [{role:'user', content: text}]}
-                        )
+            // Lock submission and show the animation
+            setWaiting(true, true);
+
+            try {
+                const data = await apiRequest('/api/chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        chatId: activeChatId,
+                        message: text
                     })
+                });
 
-                    const data = await response.json();
+                // Display the saved conversation
+                displayMessages(data.messages);
 
-                    if (!response.ok || data.error) {
-                    appendMessage('error', data.error || `Server returned ${response.status}`);
-                    return;
+                // Refresh the conversation list and title
+                try {
+                    const chats = await loadChats();
+
+                    const currentChat = chats.find(
+                        chat => chat.id === activeChatId
+                    );
+
+                    if (currentChat) {
+                        chatTitle.textContent = currentChat.title;
                     }
 
-                    appendMessage('Ollama', data.reply)
-                } catch(error) {
-                    appendMessage('error', error instanceof Error ? error.message : String(error))
+                } catch (error) {
+                    statusMessage.textContent = error.message;
                 }
-        }); 
 
+            } catch (error) {
+                pendingMessage.remove();
+                chatInput.value = text;
+                statusMessage.textContent = error.message;
+
+            } finally {
+                // Always unlock, even if Ollama fails
+                setWaiting(false);
+                chatInput.focus();
+            }
+        });
+
+        // Retrieve conversations when the page opens
+        async function initialize() {
+            setWaiting(true);
+
+            try {
+                const chats = await loadChats();
+
+                if (chats.length > 0) {
+                    await openChat(chats[0].id);
+                }
+
+            } catch (error) {
+                statusMessage.textContent = error.message;
+
+            } finally {
+                setWaiting(false);
+            }
+        }
+
+        initialize();
 
     </script>
-    
-    </body>
+
+</body>
+
 </html>
