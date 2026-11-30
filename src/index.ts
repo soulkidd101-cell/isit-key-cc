@@ -75,6 +75,52 @@ app.delete('/api/notes/:id', (c) => {
   return c.json({ success: true })
 })
 
+const OLLAMA_URL = process.env.OLLAMA_URL ?? "http://ollama:11434"
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL ?? "gemma3:270m"
+
+app.get("/api/ollama-status", async (c) => {
+  try {
+    const response = await fetch(`${OLLAMA_URL}/api/tags`)
+    if (!response.ok) {
+      return c.json({ ok: false, error: `Ollama returned ${response.status}` }, 503)
+    }
+    const payload = (await response.json()) as { models?: Array<{ name?: string }> }
+    const models = (payload.models ?? [])
+      .map((model) => model.name ?? "")
+      .filter((name) => name.length > 0)
+    return c.json({ ok: true, ollamaUrl: OLLAMA_URL, models })
+  } catch (error) {
+    return c.json({ ok: false, error: String(error) }, 503)
+  }
+})
+
+
+app.post("/api/chat", async (c) => {
+  const body = (await c.req.json()) as {
+    messages?: Array<{ role?: string; content?: string }>
+  }
+  const response = await fetch(`${OLLAMA_URL}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: OLLAMA_MODEL, messages: body.messages, stream: false }),
+  })
+  
+   if (!response.ok) {
+    return c.json({ error: `Ollama returned ${response.status}` }, 502)
+  }
+  const payload = (await response.json()) as { message?: { content?: string }; error?: string }
+  if (payload.error) {
+    return c.json({ error: payload.error }, 502)
+  }
+  const reply = payload.message?.content?.trim()
+  if (!reply) {
+    return c.json({ error: 'Empty reply from Ollama' }, 502)
+  }
+  return c.json({ reply, source: 'ollama', model: OLLAMA_MODEL })
+})
+
+
+
 app.use('/*', serveStatic({ root: './public' }))
 
 export default {

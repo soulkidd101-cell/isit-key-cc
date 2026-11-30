@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <title>Chat</title>
+    </head>
+<body>
+    <main id="chat-box">
+         <h1>Ask Ollama a question</h1>
+
+            <form id="chat-form">
+                <label for="user-input">Message</label>
+                <textarea id="user-input" name="user-input"></textarea>
+                <button type="submit">Send</button>
+            </form>
+        </main>
+
+    <script>
+        const API_BASE = 'http://localhost:3010';
+        const chatBox = document.getElementById("chat-box");
+        const chatForm = document.getElementById('chat-form');
+        const chatInput = document.getElementById('user-input');
+        const history = [];
+
+        function appendMessage(role, text) {
+            const p = document.createElement('p');
+            p.textContent = `${role}: ${text}`;
+            chatBox.appendChild(p);
+        }
+
+        chatForm.addEventListener('submit', async (event) => {
+            event.preventDefault()
+            const text = chatInput.value.trim();
+
+            if (!text) return;
+
+            appendMessage('You', text);
+            chatInput.value = '';
+
+                // Fetch
+                try {
+                    const response = await fetch(`${API_BASE}/api/chat`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(
+                            {messages: [{role:'user', content: text}]}
+                        )
+                    })
+
+                    const data = await response.json();
+
+                    if (!response.ok || data.error) {
+                    appendMessage('error', data.error || `Server returned ${response.status}`);
+                    return;
+                    }
+
+                    appendMessage('Ollama', data.reply)
+                } catch(error) {
+                    appendMessage('error', error instanceof Error ? error.message : String(error))
+                }
+        }); 
+
+
+    </script>
+    
+    </body>
+</html>

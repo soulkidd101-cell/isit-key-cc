@@ -1,0 +1,13 @@
+# Dependencies
+node_modules/
+
+# Local database
+data/
+
+# Local certificates and private keys
+certs/
+*.key
+
+# Environment variables and secrets
+.env
+.env.*
