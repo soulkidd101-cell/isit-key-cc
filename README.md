@@ -263,5 +263,4 @@ The local SQLite database, dependencies, certificates,
 private keys, and environment files are excluded from
 current Git tracking through .gitignore.
 
-Authentication is outside the scope of Week 12 and is
-not implemented in this update.
+
