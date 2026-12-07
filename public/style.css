@@ -404,3 +404,16 @@ button:hover {
     padding: 12px;
   }
 }
+
+input[type="email"],
+input[type="password"] {
+  padding: 12px;
+  font: inherit;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+}
+
+#login-status {
+  margin-top: 16px;
+  font-weight: bold;
+}

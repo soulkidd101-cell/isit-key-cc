@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Login — ISIT 300</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+  <main class="container">
+    <header>
+      <h1>Login</h1>
+      <p>Sign in to your account.</p>
+    </header>
+
+    <section class="form-section">
+      <form id="login-form">
+        <label for="email">Email</label>
+        <input
+          id="email"
+          name="email"
+          type="email"
+          placeholder="you@example.com"
+          autocomplete="email"
+          required
+        >
+
+        <label for="password">Password</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          placeholder="Enter your password"
+          autocomplete="current-password"
+          required
+        >
+
+        <button type="submit">Log In</button>
+      </form>
+
+      <p id="login-status" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <script>
+    const loginForm = document.getElementById('login-form');
+    const statusMessage = document.getElementById('login-status');
+
+    loginForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      statusMessage.textContent = 'Sending...';
+
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+
+      try {
+        const response = await fetch('/api/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ email, password })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || `Server returned ${response.status}`);
+        }
+
+        statusMessage.textContent = data.message || 'Credentials received.';
+      } catch (error) {
+        statusMessage.textContent = error.message;
+      }
+    });
+  </script>
+
+</body>
+</html>

@@ -53,6 +53,9 @@ db.exec(`
   )
 `)
 
+
+
+
 app.get('/health', (c) => c.json({ ok: true }))
 
 // Get all notes, newest first
@@ -277,7 +280,33 @@ app.post('/api/chat', async (c) => {
 })
 
 
+// Serve the /login page
+app.get('/login', async (c) => {
+  const html = await Bun.file('public/login.html').text()
+  return c.html(html)
+})
 
+// Acknowledge login credentials (no hashing or session cookie yet)
+app.post('/api/login', async (c) => {
+  const body = await c.req.json<{
+    email?: string
+    password?: string
+  }>().catch(() => null)
+
+  const email = body?.email?.trim()
+  const password = body?.password
+
+  if (!email || !password) {
+    return c.json({ ok: false, error: 'Email and password are required' }, 400)
+  }
+
+  return c.json({
+    ok: true,
+    message: 'Credentials received',
+    email,
+    receivedAt: new Date().toISOString()
+  })
+})
 
 app.use('/*', serveStatic({ root: './public' }))
 
