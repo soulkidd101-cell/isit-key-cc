@@ -1,9 +1,11 @@
 
 import { mkdirSync } from 'node:fs'
 import { Database } from 'bun:sqlite'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
-import { serveStatic } from 'hono/bun'
+import {randomUUID} from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import {getCookie, setCookie, deleteCookie} from 'hono/cookie'
 
 type Note = {
   id: number
@@ -24,6 +26,15 @@ type Chat = {
   updated_at: string
 }
 
+type UserRow = {
+  id: number
+  email: string
+  password_hash: string
+}
+
+const SESSION_COOKIE = 'session_id'
+const IS_SECURE = process.env.NODE_ENV === 'production'
+
 mkdirSync('data', { recursive: true })
 
 const app = new Hono()
@@ -31,8 +42,10 @@ const db = new Database('data/app.db')
 
 // Enable CORS globally
 app.use('*', cors({
-  origin: '*',
-  allowMethods: ['GET', 'POST', 'DELETE']
+  origin: ['http://localhost:8080', 'http://localhost:3010'],
+  allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+  allowHeaders: ['Content-Type'],
+  credentials: true,
 }))
 
 db.exec(`
@@ -53,22 +66,74 @@ db.exec(`
   )
 `)
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )
+`)
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+  );
+`)
 
+function getSessionUser(c: Context): { id: number; email: string } | null {
+  const sessionId = getCookie(c, SESSION_COOKIE)
+  if (!sessionId) {
+    return null
+  }
+  const row = db
+    .query(
+      `SELECT users.id AS id, users.email AS email
+       FROM sessions
+       JOIN users ON users.id = sessions.user_id
+       WHERE sessions.id = ?`,
+    )
+    .get(sessionId) as { id: number; email: string } | undefined
+  return row ?? null
+}
+
+/** Notes CRUD (and similar) require a valid session cookie. */
+function requireAuth(c: Context): { id: number; email: string } | Response {
+  const user = getSessionUser(c)
+  if (!user) {
+    return c.json(
+      {
+        error: 'unauthenticated',
+        message: 'Sign in required. Open /login.html, then retry with credentials included.',
+      },
+      401,
+    )
+  }
+  return user
+}
 
 app.get('/health', (c) => c.json({ ok: true }))
 
 // Get all notes, newest first
 app.get('/api/notes', (c) => {
+  const auth = requireAuth(c)
+  if (auth instanceof Response) return auth
+
   const rows = db.query(
     'SELECT id, body, created_at FROM notes ORDER BY created_at DESC, id DESC'
   ).all() as Note[]
 
-  return c.json({ notes: rows })
+  return c.json({ notes: rows, user: auth })
 })
 
 // Create a note
 app.post('/api/notes', async (c) => {
+  const auth = requireAuth(c)
+  if (auth instanceof Response) return auth
+
   const body = await c.req.json<{ body?: string }>()
 
   if (!body.body || body.body.trim().length === 0) {
@@ -84,6 +149,9 @@ app.post('/api/notes', async (c) => {
 
 // Delete a note by ID
 app.delete('/api/notes/:id', (c) => {
+  const auth = requireAuth(c)
+  if (auth instanceof Response) return auth
+
   const id = Number(c.req.param('id'))
 
   if (!Number.isInteger(id) || id <= 0) {
@@ -123,28 +191,39 @@ app.get("/api/ollama-status", async (c) => {
 
 // List all saved chats
 app.get('/api/chats', (c) => {
+  const auth = requireAuth(c)
+  if (auth instanceof Response) return auth
+
   const chats = db.query(`
     SELECT id, title, updated_at
     FROM chats
     ORDER BY updated_at DESC, id DESC
   `).all()
 
-  return c.json({ chats })
+  return c.json({ chats, user: auth })
 })
 
 // Create a new chat
 app.post('/api/chats', (c) => {
+  const auth = requireAuth(c)
+  if (auth instanceof Response) return auth
+
   const result = db.query(
     'INSERT INTO chats DEFAULT VALUES'
   ).run()
 
   return c.json({
-    id: Number(result.lastInsertRowid)
+    id: Number(result.lastInsertRowid),
+    user: auth
   }, 201)
 })
 
+
 // Load a chat by ID
 app.get('/api/chats/:id', (c) => {
+  const auth = requireAuth(c)
+  if (auth instanceof Response) return auth
+
   const id = Number(c.req.param('id'))
 
   if (!Number.isInteger(id) || id <= 0) {
@@ -169,6 +248,9 @@ app.get('/api/chats/:id', (c) => {
 
 // Send a message and save the conversation
 app.post('/api/chat', async (c) => {
+  const auth = requireAuth(c)
+  if (auth instanceof Response) return auth
+
   const body = await c.req.json<{
     chatId?: number
     message?: string
@@ -281,34 +363,96 @@ app.post('/api/chat', async (c) => {
 
 
 // Serve the /login page
-app.get('/login', async (c) => {
-  const html = await Bun.file('public/login.html').text()
-  return c.html(html)
-})
 
-// Acknowledge login credentials (no hashing or session cookie yet)
 app.post('/api/login', async (c) => {
-  const body = await c.req.json<{
+
+  const body = (await c.req.json().catch(() => ({}))) as {
     email?: string
     password?: string
-  }>().catch(() => null)
-
-  const email = body?.email?.trim()
-  const password = body?.password
-
-  if (!email || !password) {
-    return c.json({ ok: false, error: 'Email and password are required' }, 400)
   }
 
-  return c.json({
-    ok: true,
-    message: 'Credentials received',
-    email,
-    receivedAt: new Date().toISOString()
+  const email = (body.email ?? '').trim().toLowerCase()
+  const password = body.password ?? ''
+
+  if (!email || !password) {
+    return c.json({ error: 'email and password are required' }, 400)
+  }
+
+  const user = db.query('SELECT id, email, password_hash FROM users WHERE email = ?').get(email) as
+    | UserRow
+    | undefined
+  if (!user) {
+    return c.json({ error: 'invalid email or password' }, 401)
+  }
+
+  const matches = await bcrypt.compare(password, user.password_hash)
+  if (!matches) {
+    return c.json({ error: 'invalid email or password' }, 401)
+  }
+
+  const sessionId = randomUUID()
+  db.query('INSERT INTO sessions (id, user_id) VALUES (?, ?)').run(sessionId, user.id)
+
+  setCookie(c, SESSION_COOKIE, sessionId, {
+    httpOnly: true,
+    path: '/',
+    sameSite: 'Lax',
+    secure: IS_SECURE,
   })
+
+  return c.json({ ok: true, email: user.email })
 })
 
-app.use('/*', serveStatic({ root: './public' }))
+app.post('/api/register', async (c) => {
+  const body = (await c.req.json().catch(() =>({}))) as {
+    email ?: string
+    password ?: string  
+  }
+  
+
+  const email = (body.email ?? ''). trim(). toLowerCase()
+  const password = body. password ?? ''
+
+  if(!email || !password) {
+    return c.json({error: 'email and password fields are required'}, 400)
+  }
+
+  if(password.length < 8) {
+    return c.json({error: 'password must be at least 8 characters'}, 400)
+  }
+
+  const existing = db.query('SELECT id FROM users WHERE email = ?').get(email) as { id: number } | undefined
+  if(existing) {
+    return c.json({error: 'email already in use'}, 409)
+  }
+
+  const password_hash = await bcrypt.hash(password, 10)
+  const result = db.query('INSERT INTO users (email, password_hash) VALUES (?, ?) ').run(email, password_hash)
+
+  return c.json({ok: true, id: Number(result.lastInsertRowid), email }, 201)
+
+
+})
+
+app.get('/api/me', (c) => {
+const user = getSessionUser(c)
+if(!user) {
+  return c.json({error: 'user not authenticated'}, 401)
+}
+
+return c.json({ok: true, email: user.email, id: user.id, CAN_EDIT: true, CAN_VIEW: true, CAN_DELETE: false})
+})
+
+app.post('/api/logout', (c) => {
+  const sessionId = getCookie(c, SESSION_COOKIE)
+  if(sessionId)
+    db.query('DELETE FROM sessions where id = ?').run(sessionId)
+
+deleteCookie(c, SESSION_COOKIE, { path: '/'})
+  return c.json({ ok: true })
+})
+
+
 
 export default {
   port: 3000,

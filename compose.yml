@@ -37,7 +37,7 @@ services:
     ports:
       - "8080:80"
     volumes:
-      - ./public:/usr/share/nginx/html:ro
+      - ./frontend:/usr/share/nginx/html:ro
 
   ollama:
     image: ollama/ollama:latest

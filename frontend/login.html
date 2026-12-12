@@ -40,6 +40,7 @@
       </form>
 
       <p id="login-status" aria-live="polite"></p>
+      <p>Need an account? <a href="/register.html">Register</a></p>
     </section>
   </main>
 
@@ -49,14 +50,15 @@
 
     loginForm.addEventListener('submit', async (event) => {
       event.preventDefault();
-      statusMessage.textContent = 'Sending...';
+      statusMessage.textContent = 'Signing in...';
 
       const email = document.getElementById('email').value.trim();
       const password = document.getElementById('password').value;
 
       try {
-        const response = await fetch('/api/login', {
+        const response = await fetch('http://localhost:3010/api/login', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json'
           },
@@ -69,7 +71,8 @@
           throw new Error(data.error || `Server returned ${response.status}`);
         }
 
-        statusMessage.textContent = data.message || 'Credentials received.';
+        statusMessage.textContent = `Signed in as ${data.email}. Redirecting...`;
+        window.location.href = '/index.html';
       } catch (error) {
         statusMessage.textContent = error.message;
       }

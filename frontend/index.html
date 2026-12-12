@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notes | ISIT 300</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Notes</h1>
+    <p class="meta">Protected content example: notes CRUD requires a signed-in session. FE is nginx (:8080); API is Hono (:3000) with <code>credentials: 'include'</code>.</p>
+    <p class="meta"><a href="/register.html">Register</a> · <a href="/login.html">Login</a> · <a href="/dashboard.html">Dashboard</a> · <a href="/chat.html">Chat</a></p>
+
+    <div id="auth-bar" class="auth-bar" hidden></div>
+
+    <div id="notes-panel">
+      <form id="note-form">
+        <label for="note-body">New note</label>
+        <textarea id="note-body" name="body" rows="3" required></textarea>
+        <button type="submit">Add note</button>
+      </form>
+
+      <p id="status" role="status"></p>
+      <p id="empty" class="empty" hidden>No notes yet.</p>
+      <ul id="notes" class="notes-grid"></ul>
+    </div>
+  </main>
+
+  
+</body>
+</html>
+ 

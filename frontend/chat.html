@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 
@@ -18,6 +17,8 @@
 
             <h2>Ollama Chat</h2>
 
+            <p><a href="/index.html">Notes</a> · <a href="/login.html">Login</a> · <a href="/register.html">Register</a></p>
+
             <button id="new-chat" type="button">
                 + New Chat
             </button>
@@ -32,8 +33,11 @@
         <section class="chat-panel">
 
             <header class="chat-header">
-                <h1 id="chat-title">Ollama Chat</h1>
-                <span>Model: gemma3:270m</span>
+                <div>
+                    <h1 id="chat-title">Ollama Chat</h1>
+                    <span>Model: gemma3:270m</span>
+                </div>
+                <div id="chat-auth"></div>
             </header>
 
             <!-- Conversation messages -->
@@ -87,18 +91,57 @@
         const newChatButton = document.getElementById('new-chat');
         const waiting = document.getElementById('waiting');
         const statusMessage = document.getElementById('chat-status');
+        const chatAuth = document.getElementById('chat-auth');
 
         let activeChatId = null;
         let isWaiting = false;
+        let isAuthenticated = false;
 
-        // Send an API request
-        async function apiRequest(path, options) {
-            const response = await fetch(
-                `${API_BASE}${path}`,
-                options
-            );
+        function showUnauthenticated(message) {
+            isAuthenticated = false;
+            activeChatId = null;
+            chatTitle.textContent = 'Ollama Chat';
+            chatList.replaceChildren();
+            chatBox.innerHTML = `<p>${message || 'Sign in required to access chat.'}</p>
+                <p><a href="/login.html">Log in</a> or <a href="/register.html">register</a> to continue.</p>`;
+            chatAuth.innerHTML = `<a href="/login.html">Log in</a> · <a href="/register.html">Register</a>`;
+            statusMessage.textContent = message || 'Sign in required to access chat.';
+            setWaiting(false);
+        }
 
-            const data = await response.json();
+        function showAuthenticated(email) {
+            isAuthenticated = true;
+            chatAuth.innerHTML = `<span>Signed in as <strong>${email}</strong></span>
+                <button type="button" id="logout-btn">Log out</button>`;
+            document.getElementById('logout-btn')?.addEventListener('click', logout);
+        }
+
+        async function logout() {
+            try {
+                await fetch(`${API_BASE}/api/logout`, {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+            } catch {
+                // still redirect to login
+            }
+            window.location.href = '/login.html';
+        }
+
+        // Send an API request with session cookie included
+        async function apiRequest(path, options = {}) {
+            const response = await fetch(`${API_BASE}${path}`, {
+                ...options,
+                credentials: 'include'
+            });
+
+            const data = await response.json().catch(() => ({}));
+
+            if (response.status === 401 || data.error === 'unauthenticated') {
+                const msg = data.message || 'Sign in required to access chat.';
+                showUnauthenticated(msg);
+                throw new Error(msg);
+            }
 
             if (!response.ok || data.error) {
                 throw new Error(
@@ -148,14 +191,14 @@
         function setWaiting(value, showAnimation = false) {
             isWaiting = value;
 
-            chatInput.disabled = value || activeChatId === null;
-            sendButton.disabled = value || activeChatId === null;
-            newChatButton.disabled = value;
+            chatInput.disabled = !isAuthenticated || value || activeChatId === null;
+            sendButton.disabled = !isAuthenticated || value || activeChatId === null;
+            newChatButton.disabled = !isAuthenticated || value;
 
             waiting.hidden = !showAnimation;
 
             chatList.querySelectorAll('button').forEach(button => {
-                button.disabled = value;
+                button.disabled = !isAuthenticated || value;
             });
         }
 
@@ -172,6 +215,8 @@
         // Retrieve saved chats
         async function loadChats() {
             const data = await apiRequest('/api/chats');
+
+            showAuthenticated(data.user?.email || 'signed-in user');
 
             chatList.replaceChildren();
 
@@ -209,7 +254,7 @@
 
         // Select an existing conversation
         async function selectChat(id) {
-            if (isWaiting) return;
+            if (isWaiting || !isAuthenticated) return;
 
             setWaiting(true);
             statusMessage.textContent = '';
@@ -227,7 +272,7 @@
 
         // Create a new conversation
         newChatButton.addEventListener('click', async () => {
-            if (isWaiting) return;
+            if (isWaiting || !isAuthenticated) return;
 
             setWaiting(true);
             statusMessage.textContent = '';
@@ -247,7 +292,9 @@
 
             } finally {
                 setWaiting(false);
-                chatInput.focus();
+                if (isAuthenticated && activeChatId !== null) {
+                    chatInput.focus();
+                }
             }
         });
 
@@ -257,7 +304,7 @@
 
             const text = chatInput.value.trim();
 
-            if (!text || isWaiting || activeChatId === null) {
+            if (!text || isWaiting || !isAuthenticated || activeChatId === null) {
                 return;
             }
 
@@ -309,7 +356,9 @@
             } finally {
                 // Always unlock, even if Ollama fails
                 setWaiting(false);
-                chatInput.focus();
+                if (isAuthenticated && activeChatId !== null) {
+                    chatInput.focus();
+                }
             }
         });
 
